@@ -1,0 +1,12 @@
+# Virtual environment
+my_safe_env/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.ipynb_checkpoints/
+
+# OS
+.DS_Store
+Thumbs.db

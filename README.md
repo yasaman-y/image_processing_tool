@@ -1,0 +1,95 @@
+# Image Editor
+
+Python tools for common image edits: resize, inspect size, remove background, and upscale. Notebooks show how to run each step; reusable functions live in `utils.py`.
+
+## Project layout
+
+```
+edite_image_phoshopi/
+├── data/
+│   ├── raw/          # original images (input)
+│   └── edited/       # processed images (output)
+├── utils.py          # resize, size check, background removal
+├── resize_image.ipynb
+├── scale_up.ipynb
+├── requirements.txt
+└── README.md
+```
+
+Put source images in `data/raw/` and write results to `data/edited/`.
+
+## Setup
+
+```bash
+python3 -m venv my_safe_env
+source my_safe_env/bin/activate
+pip install -r requirements.txt
+```
+
+Then open the notebooks in Jupyter or VS Code / Cursor.
+
+## Usage
+
+### Check image size
+
+```python
+from utils import image_size
+
+image_size("data/raw/your_image.png")
+```
+
+### Resize (Pillow)
+
+High-quality resize with optional aspect-ratio lock:
+
+```python
+from utils import resize_image
+
+resize_image(
+    "data/raw/your_image.png",
+    "data/edited/output_resized.png",
+    new_width=800,
+)
+```
+
+Pass both `new_width` and `new_height` to fit inside a box. Set `keep_aspect_ratio=False` to stretch to exact dimensions.
+
+### Resize (OpenCV)
+
+Same options, and it keeps an alpha channel when present:
+
+```python
+from utils import resize_image_cv2
+
+resize_image_cv2(
+    "data/raw/your_image.png",
+    "data/edited/output_resized.png",
+    new_width=1000,
+)
+```
+
+### Remove background
+
+```python
+from utils import remove_background
+
+remove_background(
+    "data/raw/your_image.png",
+    "data/edited/no_bg.png",
+)
+```
+
+### Notebooks
+
+| Notebook | What it does |
+| --- | --- |
+| `resize_image.ipynb` | Inspect size and resize with Pillow or OpenCV |
+| `scale_up.ipynb` | Remove background, then upscale (Lanczos + sharpen). Optional Real-ESRGAN cell |
+
+Point notebook paths at files under `data/raw/` and `data/edited/`.
+
+## Dependencies
+
+Core packages: Pillow, OpenCV, NumPy, rembg (background removal; uses onnxruntime).
+
+The first cell of `scale_up.ipynb` uses Real-ESRGAN (`realesrgan`, `basicsr`) and a weights file `RealESRGAN_x4plus.pth`. Those are optional and not listed in `requirements.txt`.
