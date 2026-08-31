@@ -10,3 +10,7 @@ __pycache__/
 # OS
 .DS_Store
 Thumbs.db
+
+dianamina.py
+
+frame_creating.ipynb

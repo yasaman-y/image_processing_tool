@@ -93,3 +93,7 @@ Point notebook paths at files under `data/raw/` and `data/edited/`.
 Core packages: Pillow, OpenCV, NumPy, rembg (background removal; uses onnxruntime).
 
 The first cell of `scale_up.ipynb` uses Real-ESRGAN (`realesrgan`, `basicsr`) and a weights file `RealESRGAN_x4plus.pth`. Those are optional and not listed in `requirements.txt`.
+
+Emoji  1024×1024   128×128
+Nav icon  1024×1024  256×256
+Logo  1024×1024  512×512

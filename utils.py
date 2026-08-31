@@ -2,7 +2,6 @@ from PIL import Image
 import cv2
 import numpy as np
 import os
-from rembg import remove
 
 
 
@@ -137,6 +136,76 @@ def file_size_kb(input_path):
 
 
 # ==========================================
+# EXTRACT VIDEO FRAMES
+# ==========================================
+
+def video_to_frames(video_path, output_dir=None, frame_interval=1, image_format="jpg"):
+    """Extract frames from a video and save them as image files.
+
+    Args:
+        video_path (str): Path to the input video.
+        output_dir (str, optional): Directory for extracted frames. Defaults to
+            a ``<video_name>_frames`` directory beside the video.
+        frame_interval (int): Save one image every N video frames.
+                                frame_interval=1 → 30 images/second
+                                frame_interval=2 → 15 images/second
+                                frame_interval=10 → 3 images/second
+                                frame_interval=30 → 1 image/second
+                                frame_interval=60 → 1 image every 2 seconds
+        image_format (str): Output image format, such as ``jpg`` or ``png``.
+
+    Returns:
+        list[str]: Paths of the generated frame images.
+
+    Raises:
+        FileNotFoundError: If the input video does not exist.
+        ValueError: If an argument is invalid or the video cannot be opened.
+        OSError: If OpenCV cannot save a frame.
+    """
+    if not os.path.isfile(video_path):
+        raise FileNotFoundError(f"Video file '{video_path}' not found.")
+    if not isinstance(frame_interval, int) or isinstance(frame_interval, bool) or frame_interval < 1:
+        raise ValueError("frame_interval must be a positive integer.")
+
+    image_format = image_format.lower().lstrip(".")
+    if image_format not in {"jpg", "jpeg", "png", "webp"}:
+        raise ValueError("image_format must be jpg, jpeg, png, or webp.")
+
+    if output_dir is None:
+        video_dir = os.path.dirname(os.path.abspath(video_path))
+        video_name = os.path.splitext(os.path.basename(video_path))[0]
+        output_dir = os.path.join(video_dir, f"{video_name}_frames")
+
+    capture = cv2.VideoCapture(video_path)
+    if not capture.isOpened():
+        capture.release()
+        raise ValueError(f"Could not open video '{video_path}'.")
+
+    os.makedirs(output_dir, exist_ok=True)
+    frame_paths = []
+    frame_number = 0
+
+    try:
+        while True:
+            success, frame = capture.read()
+            if not success:
+                break
+
+            if frame_number % frame_interval == 0:
+                filename = f"frame_{frame_number:06d}.{image_format}"
+                frame_path = os.path.join(output_dir, filename)
+                if not cv2.imwrite(frame_path, frame):
+                    raise OSError(f"Could not save frame to '{frame_path}'.")
+                frame_paths.append(frame_path)
+
+            frame_number += 1
+    finally:
+        capture.release()
+
+    return frame_paths
+
+
+# ==========================================
 # COMPRESS FOR WEB (smaller MB, faster site)
 # ==========================================
 # Nav icons on a responsive site: keep the FILE size fixed.
@@ -223,11 +292,16 @@ def compress_image(
 def remove_background(input_path, output_path):
     print("Stage 1: Removing background...")
     try:
+        from rembg import remove
+
         input_image = Image.open(input_path)
         output_image = remove(input_image)
         output_image.save(output_path, "PNG")
         print(f"Background removed. Saved to {output_path}")
         return True
+    except ImportError:
+        print("Error: rembg is required for background removal. Install it with 'pip install rembg'.")
+        return False
     except Exception as e:
         print(f"Error removing background: {e}")
         return False
