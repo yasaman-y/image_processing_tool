@@ -1,4 +1,4 @@
-from PIL import Image
+from PIL import Image, ImageEnhance
 import cv2
 import numpy as np
 import os
@@ -201,6 +201,76 @@ def video_to_frames(video_path, output_dir=None, frame_interval=1, image_format=
             frame_number += 1
     finally:
         capture.release()
+
+    return frame_paths
+
+
+# ==========================================
+# GENERATE DARKENING FRAMES
+# ==========================================
+
+def generate_darkening_frames(
+    image_path,
+    number_of_frames,
+    output_dir=None,
+    final_brightness=0.0,
+    image_format="png",
+):
+    """Generate a smooth sequence from the original image to a darker image.
+
+    Args:
+        image_path (str): Path to the source image.
+        number_of_frames (int): Total number of images to generate. The first
+            frame is the original image and the last is the darkest.
+        output_dir (str, optional): Directory for generated images. Defaults to
+            a ``<image_name>_darkening_frames`` directory beside the image.
+        final_brightness (float): Brightness of the last frame, from 0.0
+            (black) to 1.0 (original brightness).
+        image_format (str): Output format: png, jpg, jpeg, or webp.
+
+    Returns:
+        list[str]: Paths of the generated images in order.
+    """
+    if not os.path.isfile(image_path):
+        raise FileNotFoundError(f"Image file '{image_path}' not found.")
+    if (
+        not isinstance(number_of_frames, int)
+        or isinstance(number_of_frames, bool)
+        or number_of_frames < 1
+    ):
+        raise ValueError("number_of_frames must be a positive integer.")
+    if not isinstance(final_brightness, (int, float)) or isinstance(final_brightness, bool):
+        raise ValueError("final_brightness must be a number from 0.0 to 1.0.")
+    if not 0.0 <= final_brightness <= 1.0:
+        raise ValueError("final_brightness must be between 0.0 and 1.0.")
+
+    image_format = image_format.lower().lstrip(".")
+    if image_format not in {"jpg", "jpeg", "png", "webp"}:
+        raise ValueError("image_format must be jpg, jpeg, png, or webp.")
+
+    if output_dir is None:
+        image_dir = os.path.dirname(os.path.abspath(image_path))
+        image_name = os.path.splitext(os.path.basename(image_path))[0]
+        output_dir = os.path.join(image_dir, f"{image_name}_darkening_frames")
+
+    os.makedirs(output_dir, exist_ok=True)
+    frame_paths = []
+
+    with Image.open(image_path) as source_image:
+        source_image.load()
+        if image_format in {"jpg", "jpeg"} and source_image.mode not in {"RGB", "L"}:
+            source_image = source_image.convert("RGB")
+
+        for frame_number in range(number_of_frames):
+            progress = frame_number / (number_of_frames - 1) if number_of_frames > 1 else 0.0
+            smooth_progress = progress * progress * (3.0 - 2.0 * progress)
+            brightness = 1.0 - smooth_progress * (1.0 - final_brightness)
+            frame = ImageEnhance.Brightness(source_image).enhance(brightness)
+
+            filename = f"darkening_frame_{frame_number:06d}.{image_format}"
+            frame_path = os.path.join(output_dir, filename)
+            frame.save(frame_path)
+            frame_paths.append(frame_path)
 
     return frame_paths
 
