@@ -1,7 +1,8 @@
-from PIL import Image, ImageEnhance
+from PIL import Image, ImageDraw, ImageEnhance, ImageFont, ImageOps
 import cv2
 import numpy as np
 import os
+import re
 
 
 
@@ -273,6 +274,313 @@ def generate_darkening_frames(
             frame_paths.append(frame_path)
 
     return frame_paths
+
+
+# ==========================================
+# CREATE VIDEO FROM FRAMES
+# ==========================================
+
+def frames_to_video(frames, output_path, fps=30, codec="mp4v"):
+    """Create a video from image frames.
+
+    Args:
+        frames (str or iterable[str]): A directory containing image frames, or
+            an ordered iterable of frame paths. Directory frames are sorted by
+            filename.
+        output_path (str): Path of the video to create, such as ``output.mp4``.
+        fps (float): Number of frames shown per second.
+        codec (str): Four-character OpenCV video codec. ``mp4v`` works well
+            with MP4 output.
+
+    Returns:
+        str: Path to the generated video.
+    """
+    if not isinstance(fps, (int, float)) or isinstance(fps, bool) or fps <= 0:
+        raise ValueError("fps must be a positive number.")
+    if not isinstance(codec, str) or len(codec) != 4:
+        raise ValueError("codec must contain exactly four characters.")
+
+    if isinstance(frames, (str, os.PathLike)):
+        frames_path = os.fspath(frames)
+        if not os.path.isdir(frames_path):
+            raise NotADirectoryError(f"Frames directory '{frames_path}' not found.")
+        supported_extensions = (".jpg", ".jpeg", ".png", ".webp", ".bmp")
+        frame_paths = sorted(
+            os.path.join(frames_path, filename)
+            for filename in os.listdir(frames_path)
+            if filename.lower().endswith(supported_extensions)
+        )
+    else:
+        frame_paths = [os.fspath(path) for path in frames]
+
+    if not frame_paths:
+        raise ValueError("No image frames were provided.")
+
+    first_frame = cv2.imread(frame_paths[0], cv2.IMREAD_COLOR)
+    if first_frame is None:
+        raise ValueError(f"Could not read frame '{frame_paths[0]}'.")
+
+    height, width = first_frame.shape[:2]
+    output_dir = os.path.dirname(os.path.abspath(output_path))
+    os.makedirs(output_dir, exist_ok=True)
+
+    writer = cv2.VideoWriter(
+        output_path,
+        cv2.VideoWriter_fourcc(*codec),
+        float(fps),
+        (width, height),
+    )
+    if not writer.isOpened():
+        writer.release()
+        raise OSError(f"Could not create video '{output_path}' with codec '{codec}'.")
+
+    try:
+        for frame_path in frame_paths:
+            frame = cv2.imread(frame_path, cv2.IMREAD_COLOR)
+            if frame is None:
+                raise ValueError(f"Could not read frame '{frame_path}'.")
+            if frame.shape[:2] != (height, width):
+                raise ValueError(
+                    f"Frame '{frame_path}' has size {frame.shape[1]}x{frame.shape[0]}; "
+                    f"expected {width}x{height}."
+                )
+            writer.write(frame)
+    finally:
+        writer.release()
+
+    return output_path
+
+
+# ==========================================
+# CREATE CONTACT SHEET FROM A FOLDER
+# ==========================================
+
+def images_to_contact_sheet(
+    input_dir,
+    output_path,
+    columns=4,
+    thumbnail_size=(256, 256),
+    spacing=10,
+    background=(255, 255, 255),
+):
+    """Arrange all images in a folder into a naturally ordered contact sheet.
+
+    Filenames are sorted naturally, so ``image2.png`` appears before
+    ``image10.png``. Images keep their aspect ratio and are centered in cells.
+
+    Args:
+        input_dir (str): Directory containing the source images.
+        output_path (str): Path where the contact sheet will be saved.
+        columns (int): Number of images in each row.
+        thumbnail_size (tuple[int, int]): Maximum width and height of each image.
+        spacing (int): Space around and between cells, in pixels.
+        background (tuple[int, int, int]): RGB background color.
+
+    Returns:
+        str: Path to the generated contact sheet.
+    """
+    input_dir = os.fspath(input_dir)
+    output_path = os.fspath(output_path)
+
+    if not os.path.isdir(input_dir):
+        raise NotADirectoryError(f"Image directory '{input_dir}' not found.")
+    if not isinstance(columns, int) or isinstance(columns, bool) or columns < 1:
+        raise ValueError("columns must be a positive integer.")
+    if (
+        not isinstance(thumbnail_size, (tuple, list))
+        or len(thumbnail_size) != 2
+        or any(not isinstance(value, int) or isinstance(value, bool) or value < 1
+               for value in thumbnail_size)
+    ):
+        raise ValueError("thumbnail_size must contain two positive integers.")
+    if not isinstance(spacing, int) or isinstance(spacing, bool) or spacing < 0:
+        raise ValueError("spacing must be a non-negative integer.")
+
+    supported_extensions = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}
+
+    def natural_sort_key(filename):
+        return [
+            int(part) if part.isdigit() else part.casefold()
+            for part in re.split(r"(\d+)", filename)
+        ]
+
+    output_absolute = os.path.abspath(output_path)
+    image_paths = sorted(
+        (
+            os.path.join(input_dir, filename)
+            for filename in os.listdir(input_dir)
+            if os.path.isfile(os.path.join(input_dir, filename))
+            and os.path.splitext(filename)[1].lower() in supported_extensions
+            and os.path.abspath(os.path.join(input_dir, filename)) != output_absolute
+        ),
+        key=lambda path: natural_sort_key(os.path.basename(path)),
+    )
+    if not image_paths:
+        raise ValueError(f"No supported images found in '{input_dir}'.")
+
+    cell_width, cell_height = thumbnail_size
+    rows = (len(image_paths) + columns - 1) // columns
+    sheet_width = columns * cell_width + (columns + 1) * spacing
+    sheet_height = rows * cell_height + (rows + 1) * spacing
+    sheet = Image.new("RGB", (sheet_width, sheet_height), background)
+
+    for index, image_path in enumerate(image_paths):
+        try:
+            with Image.open(image_path) as source:
+                source.load()
+                image = source.convert("RGBA")
+        except (OSError, ValueError) as error:
+            raise ValueError(f"Could not read image '{image_path}'.") from error
+
+        image.thumbnail((cell_width, cell_height), Image.Resampling.LANCZOS)
+        row, column = divmod(index, columns)
+        x = spacing + column * (cell_width + spacing) + (cell_width - image.width) // 2
+        y = spacing + row * (cell_height + spacing) + (cell_height - image.height) // 2
+        sheet.paste(image, (x, y), image)
+
+    os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
+    sheet.save(output_path)
+    return output_path
+
+
+def images_to_numbered_contact_sheet(
+    input_dir,
+    output_path,
+    columns=4,
+    thumbnail_size=(256, 256),
+    spacing=2,
+    background=(255, 255, 255),
+    border_color=(40, 40, 40),
+    border_width=2,
+    font_size=14,
+):
+    """Create a contact sheet with borders and numbered image thumbnails.
+
+    Numbers start at 1 and appear in the top-left corner of each image. Source
+    images are arranged in natural filename order.
+
+    Args:
+        input_dir (str): Directory containing the source images.
+        output_path (str): Path where the contact sheet will be saved.
+        columns (int): Number of images in each row.
+        thumbnail_size (tuple[int, int]): Maximum image width and height. Each
+            image keeps its full aspect ratio and is never cropped.
+        spacing (int): Gap around and between image cells, in pixels.
+        background (tuple[int, int, int]): RGB sheet background color.
+        border_color (tuple[int, int, int]): RGB image border color.
+        border_width (int): Image border thickness, in pixels.
+        font_size (int): Size of the number label.
+
+    Returns:
+        str: Path to the generated contact sheet.
+    """
+    if not isinstance(border_width, int) or isinstance(border_width, bool) or border_width < 1:
+        raise ValueError("border_width must be a positive integer.")
+    if not isinstance(font_size, int) or isinstance(font_size, bool) or font_size < 1:
+        raise ValueError("font_size must be a positive integer.")
+    if not os.path.isdir(input_dir):
+        raise NotADirectoryError(f"Image directory '{input_dir}' not found.")
+    if not isinstance(columns, int) or isinstance(columns, bool) or columns < 1:
+        raise ValueError("columns must be a positive integer.")
+    if (
+        not isinstance(thumbnail_size, (tuple, list))
+        or len(thumbnail_size) != 2
+        or any(not isinstance(value, int) or isinstance(value, bool) or value < 1
+               for value in thumbnail_size)
+    ):
+        raise ValueError("thumbnail_size must contain two positive integers.")
+    if not isinstance(spacing, int) or isinstance(spacing, bool) or spacing < 0:
+        raise ValueError("spacing must be a non-negative integer.")
+
+    supported_extensions = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}
+
+    def natural_sort_key(filename):
+        return [
+            int(part) if part.isdigit() else part.casefold()
+            for part in re.split(r"(\d+)", filename)
+        ]
+
+    input_dir = os.fspath(input_dir)
+    output_absolute = os.path.abspath(output_path)
+    image_paths = sorted(
+        (
+            os.path.join(input_dir, filename)
+            for filename in os.listdir(input_dir)
+            if os.path.isfile(os.path.join(input_dir, filename))
+            and os.path.splitext(filename)[1].lower() in supported_extensions
+            and os.path.abspath(os.path.join(input_dir, filename)) != output_absolute
+        ),
+        key=lambda path: natural_sort_key(os.path.basename(path)),
+    )
+    if not image_paths:
+        raise ValueError(f"No supported images found in '{input_dir}'.")
+
+    try:
+        font = ImageFont.load_default(size=font_size)
+    except TypeError:
+        font = ImageFont.load_default()
+
+    prepared_images = []
+    for image_path in image_paths:
+        with Image.open(image_path) as source:
+            source.load()
+            source = ImageOps.exif_transpose(source).convert("RGBA")
+            contained = ImageOps.contain(
+                source,
+                tuple(thumbnail_size),
+                method=Image.Resampling.LANCZOS,
+            )
+            image = Image.new("RGB", contained.size, background)
+            image.paste(contained, (0, 0), contained)
+            prepared_images.append(image)
+
+    image_rows = [
+        prepared_images[start:start + columns]
+        for start in range(0, len(prepared_images), columns)
+    ]
+    row_widths = [
+        sum(image.width for image in row) + (len(row) + 1) * spacing
+        for row in image_rows
+    ]
+    row_heights = [max(image.height for image in row) for row in image_rows]
+    sheet_width = max(row_widths)
+    sheet_height = sum(row_heights) + (len(image_rows) + 1) * spacing
+    sheet = Image.new("RGB", (sheet_width, sheet_height), background)
+    draw = ImageDraw.Draw(sheet)
+
+    index = 0
+    y = spacing
+    for row, row_height in zip(image_rows, row_heights):
+        x = spacing
+        for image in row:
+            sheet.paste(image, (x, y))
+
+            draw.rectangle(
+                (x, y, x + image.width - 1, y + image.height - 1),
+                outline=border_color,
+                width=border_width,
+            )
+
+            label = str(index + 1)
+            label_box = draw.textbbox((0, 0), label, font=font)
+            label_width = label_box[2] - label_box[0]
+            label_height = label_box[3] - label_box[1]
+            label_x = x + border_width + 3
+            label_y = y + border_width + 2
+            draw.rectangle(
+                (label_x - 2, label_y - 1, label_x + label_width + 2,
+                 label_y + label_height + 2),
+                fill=(255, 255, 255),
+            )
+            draw.text((label_x, label_y), label, font=font, fill=(0, 0, 0))
+
+            x += image.width + spacing
+            index += 1
+        y += row_height + spacing
+
+    os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
+    sheet.save(output_path)
+    return output_path
 
 
 # ==========================================

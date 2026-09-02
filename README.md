@@ -79,6 +79,37 @@ remove_background(
 )
 ```
 
+### Create a contact sheet
+
+Read every image in a folder and arrange them in natural filename order
+(``image2.png`` before ``image10.png``):
+
+```python
+from utils import images_to_contact_sheet
+
+images_to_contact_sheet(
+    "data/raw",
+    "data/edited/contact_sheet.png",
+    columns=4,
+    thumbnail_size=(256, 256),
+    spacing=10,
+)
+```
+
+For tighter spacing, image borders, and a number in the top-left corner of
+each image:
+
+```python
+from utils import images_to_numbered_contact_sheet
+
+images_to_numbered_contact_sheet(
+    "data/raw",
+    "data/edited/numbered_contact_sheet.png",
+    columns=4,
+    thumbnail_size=(256, 256),
+)
+```
+
 ### Notebooks
 
 | Notebook | What it does |
