@@ -79,6 +79,41 @@ remove_background(
 )
 ```
 
+### Extract audio from a video
+
+This requires the `ffmpeg` command-line program:
+
+```python
+from utils import extract_audio_from_video
+
+audio_path = extract_audio_from_video(
+    "data/raw/video.mp4",
+    "data/edited/video_audio.mp3",
+)
+```
+
+If the video's audio ends early, the function adds silence so the extracted
+audio covers the video's full duration. If the output path is omitted, it
+creates an MP3 beside the video. Pass `overwrite=True` to replace an existing
+output file.
+
+### Change video resolution
+
+Resize a video to a target height while preserving its aspect ratio and audio:
+
+```python
+from utils import change_video_resolution
+
+change_video_resolution(
+    "data/raw/video.mp4",
+    "data/edited/video_720p.mp4",
+    resolution=720,
+)
+```
+
+Use any positive height, such as `1080`, `720`, or `480`. Pass
+`overwrite=True` to replace an existing output video.
+
 ### Create a contact sheet
 
 Read every image in a folder and arrange them in natural filename order

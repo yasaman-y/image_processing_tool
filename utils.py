@@ -3,6 +3,8 @@ import cv2
 import numpy as np
 import os
 import re
+import shutil
+import subprocess
 
 
 
@@ -204,6 +206,188 @@ def video_to_frames(video_path, output_dir=None, frame_interval=1, image_format=
         capture.release()
 
     return frame_paths
+
+
+# ==========================================
+# EXTRACT AUDIO FROM VIDEO
+# ==========================================
+
+def extract_audio_from_video(video_path, output_path=None, overwrite=False):
+    """Extract a video's full audio timeline with FFmpeg.
+
+    The output codec is selected by FFmpeg from the output extension. Common
+    choices include ``.mp3``, ``.wav``, ``.m4a``, ``.aac``, and ``.flac``. If
+    the source audio ends before the video, silence is appended so the output
+    covers the video's complete duration.
+
+    Args:
+        video_path (str or os.PathLike): Path to the source video.
+        output_path (str or os.PathLike, optional): Destination audio path.
+            Defaults to ``<video_name>.mp3`` beside the source video.
+        overwrite (bool): Replace an existing output file when True.
+
+    Returns:
+        str: Path to the extracted audio file.
+
+    Raises:
+        FileNotFoundError: If the video or FFmpeg tools cannot be found.
+        FileExistsError: If the destination exists and overwrite is False.
+        ValueError: If output_path has no file extension.
+        RuntimeError: If FFmpeg cannot extract the audio track.
+    """
+    video_path = os.fspath(video_path)
+    if not os.path.isfile(video_path):
+        raise FileNotFoundError(f"Video file '{video_path}' not found.")
+
+    if output_path is None:
+        video_dir = os.path.dirname(os.path.abspath(video_path))
+        video_name = os.path.splitext(os.path.basename(video_path))[0]
+        output_path = os.path.join(video_dir, f"{video_name}.mp3")
+    else:
+        output_path = os.fspath(output_path)
+
+    if not os.path.splitext(output_path)[1]:
+        raise ValueError("output_path must include an audio file extension.")
+    if os.path.abspath(video_path) == os.path.abspath(output_path):
+        raise ValueError("output_path must be different from video_path.")
+    if os.path.exists(output_path) and not overwrite:
+        raise FileExistsError(
+            f"Output file '{output_path}' already exists. Set overwrite=True to replace it."
+        )
+
+    ffmpeg_path = shutil.which("ffmpeg")
+    if ffmpeg_path is None:
+        raise FileNotFoundError(
+            "FFmpeg is required to extract audio, but it was not found on PATH."
+        )
+
+    ffprobe_path = shutil.which("ffprobe")
+    if ffprobe_path is None:
+        raise FileNotFoundError(
+            "FFprobe is required to determine the video duration, but it was not found on PATH."
+        )
+
+    duration_result = subprocess.run(
+        [
+            ffprobe_path,
+            "-v", "error",
+            "-select_streams", "v:0",
+            "-show_entries", "stream=duration",
+            "-of", "default=noprint_wrappers=1:nokey=1",
+            video_path,
+        ],
+        capture_output=True,
+        text=True,
+    )
+    try:
+        video_duration = float(duration_result.stdout.strip())
+    except ValueError as error:
+        details = duration_result.stderr.strip() or "No video duration was reported."
+        raise RuntimeError(
+            f"Could not determine the duration of '{video_path}': {details}"
+        ) from error
+    if video_duration <= 0:
+        raise RuntimeError(f"Video '{video_path}' has an invalid duration.")
+
+    os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
+    command = [
+        ffmpeg_path,
+        "-hide_banner",
+        "-loglevel", "error",
+        "-y" if overwrite else "-n",
+        "-i", video_path,
+        "-vn",
+        "-af", "apad",
+        "-t", f"{video_duration:.9f}",
+        output_path,
+    ]
+    result = subprocess.run(command, capture_output=True, text=True)
+    if result.returncode != 0:
+        error = result.stderr.strip() or "Unknown FFmpeg error."
+        raise RuntimeError(f"Could not extract audio from '{video_path}': {error}")
+
+    return output_path
+
+
+# ==========================================
+# CHANGE VIDEO RESOLUTION
+# ==========================================
+
+def change_video_resolution(
+    video_path,
+    output_path,
+    resolution=720,
+    overwrite=False,
+    crf=23,
+    preset="medium",
+):
+    """Resize a video while preserving its aspect ratio and audio.
+
+    ``resolution`` is the desired video height. The output width is calculated
+    automatically and rounded to an even number for codec compatibility.
+
+    Args:
+        video_path (str or os.PathLike): Path to the source video.
+        output_path (str or os.PathLike): Path for the resized video.
+        resolution (int): Target height, such as 1080, 720, or 480.
+        overwrite (bool): Replace an existing output file when True.
+        crf (int): H.264 quality from 0 (lossless) to 51 (lowest quality).
+        preset (str): FFmpeg encoding-speed preset.
+
+    Returns:
+        str: Path to the resized video.
+    """
+    video_path = os.fspath(video_path)
+    output_path = os.fspath(output_path)
+
+    if not os.path.isfile(video_path):
+        raise FileNotFoundError(f"Video file '{video_path}' not found.")
+    if not isinstance(resolution, int) or isinstance(resolution, bool) or resolution < 1:
+        raise ValueError("resolution must be a positive integer.")
+    if not isinstance(crf, int) or isinstance(crf, bool) or not 0 <= crf <= 51:
+        raise ValueError("crf must be an integer from 0 to 51.")
+
+    allowed_presets = {
+        "ultrafast", "superfast", "veryfast", "faster", "fast", "medium",
+        "slow", "slower", "veryslow",
+    }
+    if preset not in allowed_presets:
+        raise ValueError(f"preset must be one of: {', '.join(sorted(allowed_presets))}.")
+    if not os.path.splitext(output_path)[1]:
+        raise ValueError("output_path must include a video file extension.")
+    if os.path.abspath(video_path) == os.path.abspath(output_path):
+        raise ValueError("output_path must be different from video_path.")
+    if os.path.exists(output_path) and not overwrite:
+        raise FileExistsError(
+            f"Output file '{output_path}' already exists. Set overwrite=True to replace it."
+        )
+
+    ffmpeg_path = shutil.which("ffmpeg")
+    if ffmpeg_path is None:
+        raise FileNotFoundError(
+            "FFmpeg is required to resize video, but it was not found on PATH."
+        )
+
+    os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
+    command = [
+        ffmpeg_path,
+        "-hide_banner",
+        "-loglevel", "error",
+        "-y" if overwrite else "-n",
+        "-i", video_path,
+        "-vf", f"scale=-2:{resolution}",
+        "-c:v", "libx264",
+        "-crf", str(crf),
+        "-preset", preset,
+        "-c:a", "copy",
+        output_path,
+    ]
+    result = subprocess.run(command, capture_output=True, text=True)
+    if result.returncode != 0:
+        error = result.stderr.strip() or "Unknown FFmpeg error."
+        raise RuntimeError(f"Could not resize video '{video_path}': {error}")
+
+    return output_path
 
 
 # ==========================================
